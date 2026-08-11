@@ -1,95 +1,28 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useDocumentVisibility, usePreferredReducedMotion, useRafFn } from '@vueuse/core'
-
-type WaveLayer = {
-  bottom: number
-  height: number
-  amplitude: number
-  speed: number
-  points: number
-  svgHeight: number
-}
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import { useDocumentVisibility, usePreferredReducedMotion } from '@vueuse/core'
+import ManaflowSvgFallback from './ManaflowSvgFallback.vue'
+import {
+  createManaflowRenderer,
+  type ManaflowRenderer,
+} from './manaflowRenderer'
 
 const { paused = false } = defineProps<{
   paused?: boolean
 }>()
 
-const waveLayers: WaveLayer[] = [
-  {
-    bottom: 100,
-    height: 30,
-    amplitude: 10,
-    speed: 0.35,
-    points: 4,
-    svgHeight: 170,
-  },
-  {
-    bottom: -20,
-    height: 5,
-    amplitude: 20,
-    speed: 0.15,
-    points: 4,
-    svgHeight: 170,
-  },
-]
-
-const starRings = Array.from({ length: 15 }, (_, index) => (index + 1) * 3.5)
-const starMaskId = `star-trails-mask-${Math.random().toString(36).slice(2)}`
-
-const fixedSize = 2400
-const starTrailsStyle = {
-  width: `${fixedSize}px`,
-  height: `${fixedSize}px`,
-}
-
-let elapsed = 0
-let lastTime = 0
-
-function createWavePoints(layer: WaveLayer, width: number, step: number) {
-  const points: Array<{ x: number; y: number }> = []
-  const safePoints = Math.max(layer.points, 1)
-  const scale = 100
-
-  for (let i = 0; i <= safePoints; i++) {
-    const x = (i / safePoints) * width
-    const seed = (step + (i + (i % safePoints))) * layer.speed * scale
-    const sinVal = Math.sin(seed / scale)
-    const y = sinVal * sinVal * layer.amplitude + layer.height
-    points.push({ x, y })
-  }
-
-  return points
-}
-
-function createWavePath(layer: WaveLayer, width: number, step: number) {
-  const points = createWavePoints(layer, width, step)
-  if (points.length < 2) return ''
-
-  let path = `M ${points[0].x} ${points[0].y}`
-  const initialControl = {
-    x: (points[1].x - points[0].x) / 2,
-    y: points[1].y - points[0].y + points[0].y + (points[1].y - points[0].y),
-  }
-
-  path += ` C ${initialControl.x} ${initialControl.y} ${initialControl.x} ${initialControl.y} ${points[1].x} ${points[1].y}`
-
-  let previousControl = initialControl
-  for (let i = 1; i < points.length - 1; i++) {
-    const nextControl = {
-      x: points[i].x - previousControl.x + points[i].x,
-      y: points[i].y - previousControl.y + points[i].y,
-    }
-    path += ` C ${nextControl.x} ${nextControl.y} ${nextControl.x} ${nextControl.y} ${points[i + 1].x} ${points[i + 1].y}`
-    previousControl = nextControl
-  }
-
-  path += ` L ${width} ${layer.svgHeight} L 0 ${layer.svgHeight} Z`
-  return path
-}
-
-const wavePaths = ref<string[]>(
-  waveLayers.map((layer) => createWavePath(layer, 100, 0)),
+const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
+const root = useTemplateRef<HTMLDivElement>('root')
+const showFallback = ref(false)
+const workerAnimationState = ref<'initializing' | 'paused' | 'running' | 'fallback'>(
+  'initializing',
 )
 const documentVisibility = useDocumentVisibility()
 const preferredMotion = usePreferredReducedMotion()
@@ -97,138 +30,390 @@ const shouldPause = computed(
   () => paused || documentVisibility.value !== 'visible' || preferredMotion.value === 'reduce',
 )
 
-const { pause, resume } = useRafFn(
-  ({ timestamp }) => {
-    if (!lastTime) lastTime = timestamp
-    elapsed += timestamp - lastTime
-    lastTime = timestamp
+const QUALITY_WINDOW_MS = 2000
+const QUALITY_RECOVERY_MS = 10_000
+const MAX_FRAME_RATE = 60
+const MIN_FRAME_RATE = 30
 
-    const step = (elapsed * Math.PI) / 1000
-    wavePaths.value = waveLayers.map((layer) => createWavePath(layer, 100, step))
-  },
-  { fpsLimit: 30, immediate: false },
-)
+let renderer: ManaflowRenderer | null = null
+let renderingWorker: Worker | null = null
+let canvasTransferred = false
+let resizeObserver: ResizeObserver | null = null
+let mounted = false
+let animationFrame = 0
+let elapsedMs = 0
+let lastAnimationTimestamp = 0
+let lastRenderedTimestamp = 0
+let qualityTiers = [1]
+let qualityIndex = 0
+let targetFrameRate = MAX_FRAME_RATE
+let qualityWindowStartedAt = 0
+let sampledFrames = 0
+let slowFrames = 0
+let longFrames = 0
+let stableDuration = 0
 
-watch(
-  shouldPause,
-  (isPaused) => {
-    lastTime = 0
-    if (isPaused) {
-      pause()
-      return
+function createQualityTiers() {
+  const pixelRatio = Math.max(window.devicePixelRatio || 1, 1)
+  const candidates = [
+    Math.min(pixelRatio, 2),
+    Math.min(pixelRatio, 1.5),
+    Math.min(pixelRatio, 1),
+  ]
+
+  return candidates.filter(
+    (candidate, index) => candidates.indexOf(candidate) === index,
+  )
+}
+
+function resizeCanvas() {
+  if (!root.value) return
+
+  const bounds = root.value.getBoundingClientRect()
+  const width = Math.max(1, bounds.width)
+  const height = Math.max(1, bounds.height)
+
+  if (renderingWorker) {
+    renderingWorker.postMessage({
+      type: 'resize',
+      width,
+      height,
+      pixelRatio: window.devicePixelRatio || 1,
+    })
+    return
+  }
+
+  if (!renderer || canvasTransferred) return
+
+  qualityTiers = createQualityTiers()
+  qualityIndex = Math.min(qualityIndex, qualityTiers.length - 1)
+  renderer.resize(
+    width,
+    height,
+    qualityTiers[qualityIndex] ?? 1,
+  )
+  renderer.render(elapsedMs)
+}
+
+function resetQualityWindow(resetRecovery = false) {
+  qualityWindowStartedAt = 0
+  sampledFrames = 0
+  slowFrames = 0
+  longFrames = 0
+  if (resetRecovery) stableDuration = 0
+}
+
+function lowerQuality() {
+  if (qualityIndex < qualityTiers.length - 1) {
+    qualityIndex += 1
+    resizeCanvas()
+    return
+  }
+
+  targetFrameRate = MIN_FRAME_RATE
+}
+
+function raiseQuality() {
+  if (targetFrameRate < MAX_FRAME_RATE) {
+    targetFrameRate = MAX_FRAME_RATE
+    return
+  }
+
+  if (qualityIndex > 0) {
+    qualityIndex -= 1
+    resizeCanvas()
+  }
+}
+
+function sampleFrameHealth(timestamp: number, delta: number) {
+  if (delta <= 0 || delta > 250) {
+    resetQualityWindow(delta > 250)
+    return
+  }
+
+  if (!qualityWindowStartedAt) qualityWindowStartedAt = timestamp
+  sampledFrames += 1
+  if (delta > 25) slowFrames += 1
+  if (delta > 50) longFrames += 1
+
+  const windowDuration = timestamp - qualityWindowStartedAt
+  if (windowDuration < QUALITY_WINDOW_MS) return
+
+  const missedFrameRatio = slowFrames / Math.max(sampledFrames, 1)
+  const isUnhealthy = longFrames >= 3 || missedFrameRatio > 0.2
+
+  if (isUnhealthy) {
+    stableDuration = 0
+    lowerQuality()
+  } else {
+    stableDuration += windowDuration
+    if (stableDuration >= QUALITY_RECOVERY_MS) {
+      raiseQuality()
+      stableDuration = 0
     }
-    resume()
-  },
-  { immediate: true },
-)
+  }
+
+  resetQualityWindow()
+}
+
+function animate(timestamp: number) {
+  if (!renderer || shouldPause.value) {
+    animationFrame = 0
+    return
+  }
+
+  if (!lastAnimationTimestamp) lastAnimationTimestamp = timestamp
+  const delta = timestamp - lastAnimationTimestamp
+  lastAnimationTimestamp = timestamp
+  elapsedMs += Math.max(0, delta)
+  sampleFrameHealth(timestamp, delta)
+
+  const renderInterval = 1000 / targetFrameRate
+  if (!lastRenderedTimestamp || timestamp - lastRenderedTimestamp >= renderInterval - 1) {
+    renderer.render(elapsedMs)
+    lastRenderedTimestamp = timestamp
+  }
+
+  animationFrame = requestAnimationFrame(animate)
+}
+
+function startAnimation() {
+  if (!renderer || animationFrame || shouldPause.value) return
+
+  lastAnimationTimestamp = 0
+  lastRenderedTimestamp = 0
+  resetQualityWindow(true)
+  animationFrame = requestAnimationFrame(animate)
+}
+
+function stopAnimation() {
+  if (animationFrame) cancelAnimationFrame(animationFrame)
+  animationFrame = 0
+  lastAnimationTimestamp = 0
+  lastRenderedTimestamp = 0
+  resetQualityWindow(true)
+  renderer?.render(elapsedMs)
+  renderer?.finish()
+}
+
+function initializeMainThreadRenderer() {
+  if (!canvas.value) return
+
+  renderer?.destroy()
+  renderer = null
+
+  try {
+    renderer = createManaflowRenderer(canvas.value)
+    showFallback.value = false
+    workerAnimationState.value = shouldPause.value ? 'paused' : 'running'
+    resizeCanvas()
+
+    if (!shouldPause.value) startAnimation()
+  } catch (error) {
+    showFallback.value = true
+    workerAnimationState.value = 'fallback'
+    if (import.meta.env.DEV) {
+      console.warn('[Manaflow] Falling back to SVG rendering.', error)
+    }
+  }
+}
+
+function handleWorkerMessage(event: MessageEvent<{
+  type: 'ready' | 'paused' | 'running' | 'context-lost' | 'error'
+  elapsedMs: number
+  message?: string
+}>) {
+  elapsedMs = event.data.elapsedMs
+
+  if (event.data.type === 'ready') {
+    showFallback.value = false
+    workerAnimationState.value = shouldPause.value ? 'paused' : 'running'
+    return
+  }
+
+  if (event.data.type === 'paused' || event.data.type === 'running') {
+    workerAnimationState.value = event.data.type
+    return
+  }
+
+  showFallback.value = true
+  workerAnimationState.value = 'fallback'
+  if (event.data.type === 'error') {
+    renderingWorker?.terminate()
+    renderingWorker = null
+    if (import.meta.env.DEV) {
+      console.warn(
+        '[Manaflow] Worker rendering failed; falling back to SVG.',
+        event.data.message,
+      )
+    }
+  }
+}
+
+function handleWorkerError(event: ErrorEvent) {
+  showFallback.value = true
+  workerAnimationState.value = 'fallback'
+  renderingWorker?.terminate()
+  renderingWorker = null
+  if (import.meta.env.DEV) {
+    console.warn('[Manaflow] Worker rendering failed; falling back to SVG.', event.error)
+  }
+}
+
+function initializeWorkerRenderer() {
+  if (!canvas.value || !root.value || typeof Worker === 'undefined') return false
+  if (typeof canvas.value.transferControlToOffscreen !== 'function') return false
+
+  let worker: Worker | null = null
+  let transferred = false
+
+  try {
+    worker = new Worker(new URL('./manaflow.worker.ts', import.meta.url), {
+      type: 'module',
+    })
+    worker.addEventListener('message', handleWorkerMessage)
+    worker.addEventListener('error', handleWorkerError)
+
+    const offscreenCanvas = canvas.value.transferControlToOffscreen()
+    transferred = true
+    canvasTransferred = true
+    renderingWorker = worker
+
+    const bounds = root.value.getBoundingClientRect()
+    worker.postMessage(
+      {
+        type: 'init',
+        canvas: offscreenCanvas,
+        width: Math.max(1, bounds.width),
+        height: Math.max(1, bounds.height),
+        pixelRatio: window.devicePixelRatio || 1,
+        paused: shouldPause.value,
+      },
+      [offscreenCanvas],
+    )
+    return true
+  } catch (error) {
+    worker?.terminate()
+    renderingWorker = null
+
+    if (transferred) {
+      showFallback.value = true
+      if (import.meta.env.DEV) {
+        console.warn('[Manaflow] Worker rendering failed; falling back to SVG.', error)
+      }
+      return true
+    }
+
+    return false
+  }
+}
+
+function handleContextLost(event: Event) {
+  event.preventDefault()
+  stopAnimation()
+  renderer = null
+  showFallback.value = true
+  workerAnimationState.value = 'fallback'
+}
+
+function handleContextRestored() {
+  initializeMainThreadRenderer()
+}
+
+function handleWindowResize() {
+  resizeCanvas()
+}
+
+watch(shouldPause, (isPaused) => {
+  if (!mounted) return
+
+  if (renderingWorker) {
+    renderingWorker.postMessage({ type: isPaused ? 'pause' : 'resume' })
+    return
+  }
+
+  if (!renderer) return
+
+  if (isPaused) {
+    stopAnimation()
+    workerAnimationState.value = 'paused'
+    return
+  }
+  startAnimation()
+  workerAnimationState.value = 'running'
+})
+
+onMounted(() => {
+  mounted = true
+  const workerStarted = initializeWorkerRenderer()
+
+  if (!workerStarted) {
+    canvas.value?.addEventListener('webglcontextlost', handleContextLost)
+    canvas.value?.addEventListener('webglcontextrestored', handleContextRestored)
+    initializeMainThreadRenderer()
+  }
+
+  if ('ResizeObserver' in window && root.value) {
+    resizeObserver = new ResizeObserver(resizeCanvas)
+    resizeObserver.observe(root.value)
+  } else {
+    window.addEventListener('resize', handleWindowResize)
+  }
+})
+
+onBeforeUnmount(() => {
+  mounted = false
+  stopAnimation()
+  resizeObserver?.disconnect()
+  window.removeEventListener('resize', handleWindowResize)
+  renderingWorker?.postMessage({ type: 'destroy' })
+  renderingWorker?.terminate()
+  renderingWorker = null
+
+  if (!canvasTransferred) {
+    canvas.value?.removeEventListener('webglcontextlost', handleContextLost)
+    canvas.value?.removeEventListener('webglcontextrestored', handleContextRestored)
+  }
+  renderer?.destroy()
+  renderer = null
+})
 </script>
 
 <template>
   <div
+    ref="root"
     class="manaflow-root"
     :class="{ 'manaflow-root--paused': shouldPause }"
+    :data-animation-state="workerAnimationState"
     aria-hidden="true"
   >
-    <div class="star-trails" :style="starTrailsStyle">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-        <defs>
-          <mask :id="starMaskId">
-            <circle
-              v-for="radius in starRings"
-              :key="radius"
-              :r="radius"
-              cx="50"
-              cy="50"
-              fill="none"
-              stroke="white"
-              stroke-width="0.05"
-              stroke-dasharray="100, 5"
-            />
-          </mask>
-        </defs>
-        <g :mask="`url(#${starMaskId})`">
-          <circle r="70" cx="50" cy="50" />
-        </g>
-      </svg>
-    </div>
-
-    <svg
-      v-for="(layer, index) in waveLayers"
-      :key="index"
-      :class="['wave-layer', index === 0 ? 'wave-layer--back' : 'wave-layer--front']"
-      xmlns="http://www.w3.org/2000/svg"
-      width="100%"
-      :height="layer.svgHeight"
-      viewBox="0 0 100 170"
-      preserveAspectRatio="none"
-      :style="{
-        bottom: `${layer.bottom}px`,
-      }"
-    >
-      <path :class="index === 0 ? 'wave-path-back' : 'wave-path-front'" :d="wavePaths[index]" />
-    </svg>
+    <canvas
+      ref="canvas"
+      class="manaflow-canvas"
+      :class="{ 'manaflow-canvas--hidden': showFallback }"
+    />
+    <ManaflowSvgFallback
+      v-if="showFallback"
+      :paused="shouldPause"
+      :initial-elapsed-ms="elapsedMs"
+    />
   </div>
 </template>
 
 <style scoped lang="sass">
-@use '@/assets/styles/_variables' as *
-
 .manaflow-root
   position: absolute
   inset: 0
   overflow: hidden
   pointer-events: none
 
-.manaflow-root--paused
-  .star-trails g circle
-    animation-play-state: paused
-
-.star-trails
-  position: fixed
-  bottom: 0
-  left: 50%
-  transform: translate(-50%, 50%)
-  display: flex
-  justify-content: center
-  align-items: center
-  overflow: hidden
-  opacity: .7
-
-  svg
-    width: 100%
-    height: 100%
-
-  g
-    fill: #525a85
-
-    circle
-      animation: star-rotate 15s linear infinite
-      transform-origin: center center
-      mask-image: conic-gradient(from 0.38deg at 50% 50%, rgba(255, 255, 255, 0) 0deg, rgba(255, 255, 255, 0) 60deg, rgba(255, 255, 255, 0.25) 120deg, rgba(255, 255, 255, 0.5) 180deg, rgba(255, 255, 255, 0.25) 240deg, rgba(255, 255, 255, 0) 300deg, rgba(255, 255, 255, 0) 360deg)
-
-.wave-layer
+.manaflow-canvas
   position: absolute
-  left: 0
-  right: 0
-  display: flex
+  inset: 0
+  display: block
+  width: 100%
+  height: 100%
 
-.wave-layer--back
-  filter: drop-shadow(0px -15px 10px $dark-sea)
-
-.wave-layer--front
-  filter: drop-shadow(0px -15px 10px $lighter-sea)
-
-.wave-path-back
-  fill: $dark-sea
-
-.wave-path-front
-  fill: $lighter-sea
-
-@keyframes star-rotate
-  100%
-    transform: rotate(-360deg)
-
-@media (prefers-reduced-motion: reduce)
-  .star-trails g circle
-    animation: none
+.manaflow-canvas--hidden
+  visibility: hidden
 </style>
