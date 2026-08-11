@@ -1,3 +1,2 @@
-# FdwZ47.ink
-
+# fdwz.dev
 My personal portfolio
