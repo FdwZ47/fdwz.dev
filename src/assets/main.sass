@@ -1,12 +1,18 @@
 @use './styles/_variables' as *
 @use './styles/navbar'
 @use './fonts/montserrat'
-@use './styles/contacts'
 @use './styles/home'
-@use './styles/projects'
 
 *
     box-sizing: border-box
+
+img,
+svg
+    -webkit-user-select: none
+    user-select: none
+
+img
+    -webkit-user-drag: none
 
 body, html
     font-family: 'Montserrat', sans-serif

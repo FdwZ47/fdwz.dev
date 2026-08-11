@@ -1,26 +1,5 @@
 @use './_variables' as *
 
-.signature
-    display: flex
-    justify-content: center
-    svg
-        width: clamp(320px, 70vw, 500px)
-        height: auto
-        filter: drop-shadow(0 0 0.625rem $text-base)
-        will-change: transform
-        transform: translateZ(0)
-        path
-            stroke-width: 0.6
-            stroke-dasharray: 200
-            stroke-dashoffset: 200
-            animation: draw 4s ease-in-out 1 forwards, fillin 1s ease-in-out 2s forwards
-            fill: transparent
-            stroke: $text-base
-            stroke-linecap: round
-            transform-origin: center
-            will-change: stroke-dashoffset, fill
-            transform: translateZ(0)
-
 .home
     @extend %centerit
     gap: $space-md

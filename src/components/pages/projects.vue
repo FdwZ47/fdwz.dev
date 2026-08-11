@@ -1,9 +1,11 @@
 <script setup>
-import timeline from '../extensions/timeline.vue';
+import CircularProjects from '../extensions/CircularProjects.vue'
 </script>
 
 <template>
-    <div>
-    <timeline />
-    </div>
+  <CircularProjects />
 </template>
+
+<style lang="sass">
+@use '@/assets/styles/projects'
+</style>

@@ -1,107 +1,214 @@
 @use './_variables' as *
 
-.timeline-wrapper
+.circular-projects
+    display: grid
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)
+    align-items: center
+    column-gap: clamp(4.5rem, 6vw, 6rem)
+    row-gap: $space-xl
+    width: min(56rem, calc(100vw - 3rem))
+    margin: 0 auto
+    outline: none
+    touch-action: pan-y
+
+.circular-projects__images
+    position: relative
+    z-index: 10000
+    aspect-ratio: 16 / 10
+    perspective: 1000px
+    animation: showup 0.5s
+
+.circular-projects__image
+    position: absolute
+    inset: 0
+    display: block
+    overflow: hidden
+    border-radius: 1.5rem
+    opacity: 0
+    transform: translate3d(0, 0, 0) scale(0.8)
+    transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease
+    pointer-events: none
+    backface-visibility: hidden
+
+    img
+        display: block
+        width: 100%
+        height: 100%
+        object-fit: cover
+
+.circular-projects__image--active
+    z-index: 3
+    opacity: 1
+    transform: translate3d(0, 0, 0) rotateY(0) scale(1)
+
+.circular-projects__image--previous
+    z-index: 1
+    opacity: 0.65
+    transform: translate3d(-20%, -3rem, 0) rotateY(15deg) scale(0.85)
+
+.circular-projects__image--next
+    z-index: 2
+    opacity: 0.65
+    transform: translate3d(20%, -3rem, 0) rotateY(-15deg) scale(0.85)
+
+.circular-projects__image--hidden
+    z-index: 0
+    visibility: hidden
+
+.circular-projects__content
     position: relative
     display: flex
+    min-width: 0
     flex-direction: column
-    align-items: center
-    justify-content: center
-    width: 100%
-    max-width: 75rem
-    margin: 0 auto
-    padding: 0 $space-md
-
-.timeline-list
-    display: flex
-    justify-content: center
-    gap: $space-md
-    color: $dark-sea
-    list-style: none
-    font-weight: 600
-    padding: 0
-    margin-bottom: $space-md
+    align-items: flex-start
+    color: $text-base
     animation: showup 0.5s
-    li
-        cursor: default
-        span
-            display: block
-            font-weight: 500
-            transition: all 0.3s
-        &.active span
-            font-weight: 800
-            color: $text-base
-            &:after
-                content: ''
-                display: block
-                width: 0.75rem
-                height: 0.75rem
-                background: $text-base
-                border-radius: 50%
-                margin: $space-xs auto
-                animation: pulse 3.4s ease-in-out infinite
 
-.swiper-timeline
-    animation: showup 0.5s
-    width: 100%
-    height: auto
-    padding: $space-md 0
-    .swiper-slide
-        display: flex
-        justify-content: center
-        align-items: flex-start
-        height: auto
-        .project-card
-            display: flex
-            flex-direction: column
+.circular-projects__copy-stage
+    min-height: 12rem
+
+.circular-projects__copy
+    h1
+        margin: 0
+        font-size: 1.5rem
+        font-weight: 700
+        line-height: 1.25
+
+        a
+            display: inline-flex
             align-items: center
-            margin: $space-md 0
-            width: clamp(200px, 80vw, 280px)
-            max-width: 90%
-            padding: $space-lg
-            background: $text-base
-            border-radius: 1rem
-            box-shadow: 0 0 0.625rem 0.25rem $text-base
-            cursor: grab
-            text-align: center
-            img
-                width: 100%
-                border-radius: 0.75rem
-                margin-bottom: $space-sm
-                box-shadow: 0 0 0.375rem 0.25rem $dark-sea
-            h3
-                font-size: $font-md
-                font-weight: 700
-                color: $midnight-sea
-                margin-bottom: $space-sm
-            p
-                font-size: $font-sm
-                color: $midnight-sea
-                font-weight: 600
-                line-height: 1.4
-                margin-bottom: $space-md
-            .project-btn
-                padding: $space-sm $space-md
-                border-radius: 0.5rem
-                border-color: $midnight-sea
-                background-color: $dark-sea
-                color: $text-base
-                font-weight: 600
-                text-decoration: none
-                box-shadow: 0.2em 0.2em $midnight-sea
-                transition: all 0.2s ease
-                &:hover
-                    border: 3px solid $midnight-sea
-                &:is(:active, :focus)
-                    scale: 0.95
+            gap: 0.5rem
+            color: inherit
+            text-decoration: none
+
+            &:hover
+                color: $branding-accent
+
+            &:focus-visible
+                border-radius: 0.2rem
+                outline: 2px solid $branding-accent
+                outline-offset: 0.3rem
+
+.circular-projects__link-icon
+    width: 1em
+    height: 1em
+    flex: 0 0 auto
+    opacity: 0.7
+
+.circular-projects__date
+    margin: 0.35rem 0 0
+    color: rgba($text-base, 0.55)
+    font-size: 0.925rem
+    font-weight: 500
+
+.circular-projects__description
+    max-width: 34rem
+    margin: $space-md 0 0
+    color: rgba($text-base, 0.78)
+    font-size: 1.125rem
+    line-height: 1.65
+
+.circular-projects__controls
+    display: flex
+    gap: $space-sm
+    margin-top: $space-lg
+
+    button
+        display: inline-flex
+        width: 2.7rem
+        height: 2.7rem
+        align-items: center
+        justify-content: center
+        padding: 0
+        border: 0
+        border-radius: 50%
+        background: $dark-sea
+        color: $text-base
+        cursor: pointer
+        transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease
+
+        &:hover
+            background: $branding-accent
+            color: $midnight-sea
+
+        &:active
+            transform: scale(0.94)
+
+        &:focus-visible
+            outline: 2px solid $branding-accent
+            outline-offset: 0.2rem
+
+        svg
+            width: 1.2rem
+            height: 1.2rem
+            fill: none
+            stroke: currentColor
+            stroke-width: 2
+            stroke-linecap: round
+            stroke-linejoin: round
+
+.project-copy-enter-active,
+.project-copy-leave-active
+    transition: opacity 0.3s ease, transform 0.3s ease
+
+.project-copy-enter-from
+    opacity: 0
+    transform: translateY(1rem)
+
+.project-copy-leave-to
+    opacity: 0
+    transform: translateY(-1rem)
+
+.sr-only
+    position: absolute
+    width: 1px
+    height: 1px
+    padding: 0
+    margin: -1px
+    overflow: hidden
+    clip: rect(0, 0, 0, 0)
+    white-space: nowrap
+    border: 0
 
 @media (max-width: $bp-md)
-    .swiper-timeline
-        .swiper-slide
-            .project-card
-                width: clamp(180px, 70vw, 220px)
-                padding: $space-md
+    .circular-projects
+        grid-template-columns: 1fr
+        gap: $space-lg
+        width: min(28rem, calc(100vw - 2.5rem))
 
-@media (max-width: $bp-sm)
-    .timeline-list
-        gap: $space-sm
+    .circular-projects__content
+        width: 100%
+
+    .circular-projects__copy-stage
+        min-height: 8.5rem
+
+    .circular-projects__description
+        margin-top: $space-sm
+        font-size: $font-sm
+        line-height: 1.5
+
+    .circular-projects__controls
+        margin-top: $space-md
+
+@media (max-width: $bp-sm), (max-height: 43rem)
+    .circular-projects
+        gap: $space-md
+
+    .circular-projects__copy-stage
+        min-height: 8rem
+
+    .circular-projects__copy
+        h1
+            font-size: $font-md
+
+    .circular-projects__date
         font-size: $font-xs
+
+    .circular-projects__controls
+        margin-top: $space-sm
+
+@media (prefers-reduced-motion: reduce)
+    .circular-projects__image,
+    .project-copy-enter-active,
+    .project-copy-leave-active
+        transition: none

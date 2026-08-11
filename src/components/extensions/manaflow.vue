@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue'
-import { useRafFn } from '@vueuse/core'
+import { computed, ref, watch } from 'vue'
+import { useDocumentVisibility, usePreferredReducedMotion, useRafFn } from '@vueuse/core'
 
 type WaveLayer = {
   bottom: number
@@ -11,9 +11,9 @@ type WaveLayer = {
   svgHeight: number
 }
 
-const props = defineProps({
-  paused: { type: Boolean, default: false },
-})
+const { paused = false } = defineProps<{
+  paused?: boolean
+}>()
 
 const waveLayers: WaveLayer[] = [
   {
@@ -33,8 +33,6 @@ const waveLayers: WaveLayer[] = [
     svgHeight: 170,
   },
 ]
-
-const wavePaths = ref<string[]>(waveLayers.map(() => ''))
 
 const starRings = Array.from({ length: 15 }, (_, index) => (index + 1) * 3.5)
 const starMaskId = `star-trails-mask-${Math.random().toString(36).slice(2)}`
@@ -90,28 +88,47 @@ function createWavePath(layer: WaveLayer, width: number, step: number) {
   return path
 }
 
-const { pause } = useRafFn(
+const wavePaths = ref<string[]>(
+  waveLayers.map((layer) => createWavePath(layer, 100, 0)),
+)
+const documentVisibility = useDocumentVisibility()
+const preferredMotion = usePreferredReducedMotion()
+const shouldPause = computed(
+  () => paused || documentVisibility.value !== 'visible' || preferredMotion.value === 'reduce',
+)
+
+const { pause, resume } = useRafFn(
   ({ timestamp }) => {
     if (!lastTime) lastTime = timestamp
-
-    if (!props.paused) {
-      elapsed += timestamp - lastTime
-    }
+    elapsed += timestamp - lastTime
     lastTime = timestamp
 
     const step = (elapsed * Math.PI) / 1000
     wavePaths.value = waveLayers.map((layer) => createWavePath(layer, 100, step))
   },
-  { fpsLimit: 30 }
+  { fpsLimit: 30, immediate: false },
 )
 
-onUnmounted(() => {
-  pause()
-})
+watch(
+  shouldPause,
+  (isPaused) => {
+    lastTime = 0
+    if (isPaused) {
+      pause()
+      return
+    }
+    resume()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <div class="manaflow-root" aria-hidden="true">
+  <div
+    class="manaflow-root"
+    :class="{ 'manaflow-root--paused': shouldPause }"
+    aria-hidden="true"
+  >
     <div class="star-trails" :style="starTrailsStyle">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
         <defs>
@@ -162,17 +179,20 @@ onUnmounted(() => {
   overflow: hidden
   pointer-events: none
 
+.manaflow-root--paused
+  .star-trails g circle
+    animation-play-state: paused
+
 .star-trails
   position: fixed
   bottom: 0
   left: 50%
-  transform: translate(-50%, 50%) translateZ(0)
+  transform: translate(-50%, 50%)
   display: flex
   justify-content: center
   align-items: center
   overflow: hidden
   opacity: .7
-  will-change: transform
 
   svg
     width: 100%
@@ -184,7 +204,6 @@ onUnmounted(() => {
     circle
       animation: star-rotate 15s linear infinite
       transform-origin: center center
-      will-change: transform
       mask-image: conic-gradient(from 0.38deg at 50% 50%, rgba(255, 255, 255, 0) 0deg, rgba(255, 255, 255, 0) 60deg, rgba(255, 255, 255, 0.25) 120deg, rgba(255, 255, 255, 0.5) 180deg, rgba(255, 255, 255, 0.25) 240deg, rgba(255, 255, 255, 0) 300deg, rgba(255, 255, 255, 0) 360deg)
 
 .wave-layer
@@ -192,8 +211,6 @@ onUnmounted(() => {
   left: 0
   right: 0
   display: flex
-  transform: translateZ(0)
-  will-change: contents
 
 .wave-layer--back
   filter: drop-shadow(0px -15px 10px $dark-sea)
@@ -210,4 +227,8 @@ onUnmounted(() => {
 @keyframes star-rotate
   100%
     transform: rotate(-360deg)
+
+@media (prefers-reduced-motion: reduce)
+  .star-trails g circle
+    animation: none
 </style>

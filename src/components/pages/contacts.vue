@@ -60,3 +60,7 @@ const copyToClipboard = async (num) => {
         </div>
     </div>
 </template>
+
+<style lang="sass">
+@use '@/assets/styles/contacts'
+</style>
