@@ -44,26 +44,30 @@ float conicOpacity(float angle) {
 }
 
 vec2 starTrailsLayers(vec2 cssPoint) {
-  // The original SVG is a 2400px square centered on the bottom edge.
-  vec2 point = (cssPoint - vec2(u_cssResolution.x * 0.5, u_cssResolution.y)) / 24.0;
-  float radius = length(point);
+  // Keep trail geometry in highp so dash/glow math stays stable on mobile GPUs.
+  highp vec2 point = (cssPoint - vec2(u_cssResolution.x * 0.5, u_cssResolution.y)) / 24.0;
+  highp float radius = length(point);
   float ringIndex = floor(radius / 3.5 + 0.5);
 
   if (ringIndex < 1.0 || ringIndex > 15.0) return vec2(0.0);
 
-  float ringRadius = ringIndex * 3.5;
+  highp float ringRadius = ringIndex * 3.5;
   float radialDistanceCss = abs(radius - ringRadius) * 24.0;
 
   // A 5px Gaussian is visually exhausted after three standard deviations.
   // Rejecting the rest avoids angular, dash, and glow work across most pixels.
   if (radialDistanceCss > 15.0) return vec2(0.0);
 
-  float ringAntialias = max(fwidth(radius), 0.0001);
-  float ring = 1.0 - smoothstep(0.025, 0.025 + ringAntialias, abs(radius - ringRadius));
+  // Guarantee at least ~1 CSS px of radial AA so thin rings do not turn into
+  // stippled dots when the canvas is displayed on high-DPR mobile screens.
+  float halfRingCss = 0.6;
+  float halfRing = halfRingCss / 24.0;
+  float ringAntialias = max(fwidth(radius), halfRing * 0.35);
+  float ring = 1.0 - smoothstep(halfRing, halfRing + ringAntialias, abs(radius - ringRadius));
 
-  float pathAngle = mod(atan(point.y, point.x) + TWO_PI, TWO_PI);
-  float arcLength = mod(pathAngle * ringRadius, 105.0);
-  float circularGapDistance = abs(mod(arcLength - 102.5 + 52.5, 105.0) - 52.5);
+  highp float pathAngle = mod(atan(point.y, point.x) + TWO_PI, TWO_PI);
+  highp float arcLength = mod(pathAngle * ringRadius, 105.0);
+  highp float circularGapDistance = abs(mod(arcLength - 102.5 + 52.5, 105.0) - 52.5);
   float dashAntialias = max(ringRadius * fwidth(pathAngle), 0.01);
   float dash = smoothstep(-dashAntialias, dashAntialias, circularGapDistance - 2.5);
 
@@ -75,12 +79,12 @@ vec2 starTrailsLayers(vec2 cssPoint) {
 
   // Analytic equivalent of drop-shadow(0 0 5px #9C91FC). The 0.095519
   // coefficient is the peak Gaussian coverage of the original 1.2px stroke.
-  // Glow follows full rings so it stays smooth on mediump mobile GPUs; only
-  // the stroke layer keeps the dash pattern.
   float radialRatio = radialDistanceCss / 5.0;
   float radialGlow = 0.095519 * exp(-0.5 * radialRatio * radialRatio);
+  highp float signedDashDistanceCss = (circularGapDistance - 2.5) * 24.0;
+  float dashGlow = smoothstep(-15.0, 15.0, signedDashDistanceCss);
 
-  return vec2(ring * dash * conic, radialGlow * conic);
+  return vec2(ring * dash * conic, radialGlow * dashGlow * conic);
 }
 
 float wavePoint(float phase, float offset, float speed, float amplitude, float height) {
@@ -343,7 +347,7 @@ export function createManaflowRenderer(
       maximumViewport[1] / cssHeight,
     )
     const effectiveScale = Math.max(
-      0.5,
+      1.0,
       Math.min(requestedScale, pixelBudgetScale, viewportScale),
     )
     const bufferWidth = Math.max(1, Math.round(cssWidth * effectiveScale))

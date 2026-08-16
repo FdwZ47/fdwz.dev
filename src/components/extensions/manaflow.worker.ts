@@ -64,9 +64,9 @@ function postStatus(
 function createQualityTiers() {
   const ratio = Math.max(pixelRatio, 1)
   const candidates = [
-    Math.min(ratio, 2),
+    ratio,
     Math.min(ratio, 1.5),
-    Math.min(ratio, 1),
+    Math.min(ratio, 1.5),
   ]
 
   return candidates.filter(

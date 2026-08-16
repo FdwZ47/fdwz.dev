@@ -56,9 +56,9 @@ let stableDuration = 0
 function createQualityTiers() {
   const pixelRatio = Math.max(window.devicePixelRatio || 1, 1)
   const candidates = [
-    Math.min(pixelRatio, 2),
+    pixelRatio,
     Math.min(pixelRatio, 1.5),
-    Math.min(pixelRatio, 1),
+    Math.min(pixelRatio, 1.5),
   ]
 
   return candidates.filter(
