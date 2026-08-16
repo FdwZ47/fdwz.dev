@@ -20,6 +20,7 @@ uniform float u_time;
 const float PI = 3.141592653589793;
 const float TWO_PI = 6.283185307179586;
 const vec3 STAR_COLOR = vec3(0.3215686275, 0.3529411765, 0.5215686275);
+const vec3 STAR_GLOW_COLOR = vec3(0.6117647059, 0.5686274510, 0.9882352941);
 const vec3 DARK_WAVE_COLOR = vec3(0.0745098039, 0.0862745098, 0.1411764706);
 const vec3 LIGHT_WAVE_COLOR = vec3(0.1725490196, 0.2, 0.3294117647);
 
@@ -42,15 +43,21 @@ float conicOpacity(float angle) {
   return 0.0;
 }
 
-float starTrailsOpacity(vec2 cssPoint) {
+vec2 starTrailsLayers(vec2 cssPoint) {
   // The original SVG is a 2400px square centered on the bottom edge.
   vec2 point = (cssPoint - vec2(u_cssResolution.x * 0.5, u_cssResolution.y)) / 24.0;
   float radius = length(point);
   float ringIndex = floor(radius / 3.5 + 0.5);
 
-  if (ringIndex < 1.0 || ringIndex > 15.0) return 0.0;
+  if (ringIndex < 1.0 || ringIndex > 15.0) return vec2(0.0);
 
   float ringRadius = ringIndex * 3.5;
+  float radialDistanceCss = abs(radius - ringRadius) * 24.0;
+
+  // A 5px Gaussian is visually exhausted after three standard deviations.
+  // Rejecting the rest avoids angular, dash, and glow work across most pixels.
+  if (radialDistanceCss > 15.0) return vec2(0.0);
+
   float ringAntialias = max(fwidth(radius), 0.0001);
   float ring = 1.0 - smoothstep(0.025, 0.025 + ringAntialias, abs(radius - ringRadius));
 
@@ -61,11 +68,19 @@ float starTrailsOpacity(vec2 cssPoint) {
   float dash = smoothstep(-dashAntialias, dashAntialias, circularGapDistance - 2.5);
 
   // CSS conic gradients start at twelve o'clock and increase clockwise.
-  float cssAngle = mod(atan(point.x, -point.y) + TWO_PI, TWO_PI);
+  float cssAngle = mod(pathAngle + 0.5 * PI, TWO_PI);
   float rotation = u_time * TWO_PI / 15.0;
   float gradientAngle = mod(cssAngle + rotation - 0.38 * PI / 180.0 + TWO_PI, TWO_PI);
+  float conic = conicOpacity(gradientAngle) * 0.7;
 
-  return ring * dash * conicOpacity(gradientAngle) * 0.7;
+  // Analytic equivalent of drop-shadow(0 0 5px #9C91FC). The 0.095519
+  // coefficient is the peak Gaussian coverage of the original 1.2px stroke.
+  float radialRatio = radialDistanceCss / 5.0;
+  float radialGlow = 0.095519 * exp(-0.5 * radialRatio * radialRatio);
+  float signedDashDistanceCss = (circularGapDistance - 2.5) * 24.0;
+  float dashGlow = smoothstep(-15.0, 15.0, signedDashDistanceCss);
+
+  return vec2(ring * dash * conic, radialGlow * dashGlow * conic);
 }
 
 float wavePoint(float phase, float offset, float speed, float amplitude, float height) {
@@ -170,7 +185,9 @@ void main() {
   vec2 cssPoint = gl_FragCoord.xy * u_cssResolution / u_bufferResolution;
   cssPoint.y = u_cssResolution.y - cssPoint.y;
 
-  vec4 color = premultiplied(STAR_COLOR, starTrailsOpacity(cssPoint));
+  vec2 starLayers = starTrailsLayers(cssPoint);
+  vec4 color = premultiplied(STAR_GLOW_COLOR, starLayers.y);
+  color = compositeOver(color, premultiplied(STAR_COLOR, starLayers.x));
 
   // Wave geometry and glow cannot reach above this bottom strip. Skipping the
   // cubic and Gaussian work elsewhere keeps most fragments extremely cheap.

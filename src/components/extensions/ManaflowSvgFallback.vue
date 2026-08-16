@@ -190,6 +190,7 @@ onBeforeUnmount(pause)
   align-items: center
   overflow: hidden
   opacity: .7
+  filter: drop-shadow(0 0 5px $branding-accent)
 
   svg
     width: 100%
