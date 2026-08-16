@@ -75,12 +75,12 @@ vec2 starTrailsLayers(vec2 cssPoint) {
 
   // Analytic equivalent of drop-shadow(0 0 5px #9C91FC). The 0.095519
   // coefficient is the peak Gaussian coverage of the original 1.2px stroke.
+  // Glow follows full rings so it stays smooth on mediump mobile GPUs; only
+  // the stroke layer keeps the dash pattern.
   float radialRatio = radialDistanceCss / 5.0;
   float radialGlow = 0.095519 * exp(-0.5 * radialRatio * radialRatio);
-  float signedDashDistanceCss = (circularGapDistance - 2.5) * 24.0;
-  float dashGlow = smoothstep(-15.0, 15.0, signedDashDistanceCss);
 
-  return vec2(ring * dash * conic, radialGlow * dashGlow * conic);
+  return vec2(ring * dash * conic, radialGlow * conic);
 }
 
 float wavePoint(float phase, float offset, float speed, float amplitude, float height) {

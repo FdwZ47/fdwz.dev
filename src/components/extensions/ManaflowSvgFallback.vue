@@ -40,6 +40,8 @@ const waveLayers: WaveLayer[] = [
 
 const starRings = Array.from({ length: 15 }, (_, index) => (index + 1) * 3.5)
 const starMaskId = `star-trails-mask-${Math.random().toString(36).slice(2)}`
+const starGlowMaskId = `star-trails-glow-mask-${Math.random().toString(36).slice(2)}`
+const starGlowFilterId = `star-trails-glow-filter-${Math.random().toString(36).slice(2)}`
 const starTrailsStyle = {
   '--star-animation-delay': `${-initialElapsedMs / 1000}s`,
   width: '2400px',
@@ -132,6 +134,28 @@ onBeforeUnmount(pause)
     <div class="star-trails" :style="starTrailsStyle">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
         <defs>
+          <filter
+            :id="starGlowFilterId"
+            x="-30%"
+            y="-30%"
+            width="160%"
+            height="160%"
+            color-interpolation-filters="sRGB"
+          >
+            <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" />
+          </filter>
+          <mask :id="starGlowMaskId">
+            <circle
+              v-for="radius in starRings"
+              :key="`glow-${radius}`"
+              :r="radius"
+              cx="50"
+              cy="50"
+              fill="none"
+              stroke="white"
+              stroke-width="0.05"
+            />
+          </mask>
           <mask :id="starMaskId">
             <circle
               v-for="radius in starRings"
@@ -146,6 +170,13 @@ onBeforeUnmount(pause)
             />
           </mask>
         </defs>
+        <g
+          class="star-trails-glow"
+          :mask="`url(#${starGlowMaskId})`"
+          :filter="`url(#${starGlowFilterId})`"
+        >
+          <circle r="70" cx="50" cy="50" />
+        </g>
         <g :mask="`url(#${starMaskId})`">
           <circle r="70" cx="50" cy="50" />
         </g>
@@ -190,11 +221,13 @@ onBeforeUnmount(pause)
   align-items: center
   overflow: hidden
   opacity: .7
-  filter: drop-shadow(0 0 5px $branding-accent)
 
   svg
     width: 100%
     height: 100%
+
+  g.star-trails-glow
+    fill: $branding-accent
 
   g
     fill: #525a85
